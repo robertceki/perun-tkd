@@ -12,6 +12,11 @@ begin
   exception when insufficient_privilege then null;
   end;
   begin
+    perform public.add_historical_attendee(gen_random_uuid(),gen_random_uuid());
+    raise exception 'Anonymous historical attendance write succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  begin
     perform public.get_server_time();
     raise exception 'Anonymous RPC succeeded';
   exception when insufficient_privilege then null;
@@ -63,6 +68,8 @@ declare
   first_call timestamptz := clock_timestamp();
   original public.training_sessions;
   reopened public.training_sessions;
+  manual_session public.training_sessions;
+  historical_member uuid := gen_random_uuid();
   cancelled_snapshot public.training_sessions;
   kid_data jsonb;
   term_data jsonb;
@@ -260,6 +267,27 @@ begin
     raise exception 'Snapshot update succeeded';
   exception when raise_exception then
     if sqlerrm <> 'Snimak prisustva je nepromenljiv.' then raise; end if;
+  end;
+
+  manual_session := public.ensure_session(past - 7,term);
+  perform public.save_child(kid_data || jsonb_build_object('id',historical_member,'main_group_id',other_grp,
+    'first_name','Historical','registration_number','0009/H'),
+    jsonb_build_array(jsonb_build_object('child_id',historical_member,'contact_id',parent_id,'relationship','parent','is_primary',true)));
+  perform public.add_historical_attendee(manual_session.id,historical_member);
+  perform public.set_presence(manual_session.id,historical_member,true);
+  perform public.add_historical_attendee(manual_session.id,historical_member);
+  if (select count(*) from public.session_attendance where session_id=manual_session.id) <> 1
+    or not exists(select 1 from public.session_attendance where session_id=manual_session.id
+      and child_id=historical_member and present and not is_substitute and not auto_roster
+      and child_first_name='Historical' and child_registration_number='0009/H') then
+    raise exception 'Historical manual attendance did not preserve the regular snapshot';
+  end if;
+  perform public.complete_session(manual_session.id);
+  begin
+    perform public.add_historical_attendee(manual_session.id,kid);
+    raise exception 'Closed historical attendance write succeeded';
+  exception when raise_exception then
+    if sqlerrm <> 'Završena prozivka je zaključana za dodavanje redovnih članova.' then raise; end if;
   end;
 
   perform public.complete_session(original.id);

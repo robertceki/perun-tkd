@@ -10,7 +10,7 @@ import type { ClubData } from '../domain/types'
 import type { ClubController } from '../hooks/useClubData'
 import { repository } from '../lib/repository'
 import type { DatedTerm } from './DashboardPage'
-import { Alert, Box, Button, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Autocomplete, Box, Button, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material'
 import ArrowBack from '@mui/icons-material/ArrowBack'
 import Calendar from '@mui/icons-material/CalendarMonthOutlined'
 
@@ -30,6 +30,8 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   const [presenceDraft, setPresenceDraft] = useState<{ childId: string; value: boolean } | null>(null)
+  const [historicalPicker, setHistoricalPicker] = useState(false)
+  const [historicalMemberId, setHistoricalMemberId] = useState('')
   const [substitute, setSubstitute] = useState('')
   const [substituteOpen, setSubstituteOpen] = useState(false)
   const [confirmRetroactive, setConfirmRetroactive] = useState(false)
@@ -54,7 +56,13 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
   }
   const present = rows.filter(row => row.present).length
   const sessionGroup = data.groups.find(group => group.id === session?.group_id)
-  const options = data.children.filter(child => child.status === 'active' && allowsCompetitionEnrollment(child, sessionGroup) && !rows.some(row => memberHistoryIds(data, child).includes(row.child_id)))
+  const canAddHistoricalMember = !!session && !!sessionGroup && !!today && term.date < today &&
+    !session.completed_at && !session.cancelled_at
+  const rosterIds = new Set(rows.map(row => row.child_id))
+  const availableMembers = data.children.filter(child =>
+    child.status === 'active' && !memberHistoryIds(data, child).some(id => rosterIds.has(id)))
+  const options = availableMembers.filter(child => allowsCompetitionEnrollment(child, sessionGroup))
+  const historicalMember = availableMembers.find(child => child.id === historicalMemberId) ?? null
   const retroactive = !session && !!today && term.date < today
   const showPreview = !session && (!canStart || retroactive) && Number.isFinite(term.startsAt)
   const preview = showPreview ? plannedRoster(data, term, today) : []
@@ -199,9 +207,34 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
         {canStart && !session.cancelled_at && <>
           <Stack direction="row" useFlexGap flexWrap="wrap" gap={1} mt={2}>
             {!session.completed_at && <Button variant="contained" disabled={busy || checking || !!presenceDraft} onClick={() => setConfirmComplete(true)}>Završi prozivku</Button>}
+            {canAddHistoricalMember && <Button variant="outlined" color="secondary"
+              disabled={busy || checking || !!presenceDraft} aria-expanded={historicalPicker}
+              onClick={() => setHistoricalPicker(open => !open)}>Dodaj redovnog člana</Button>}
             {sessionGroup && <Button variant="outlined" color="secondary" disabled={busy || checking || !!presenceDraft} aria-expanded={substituteOpen} onClick={() => setSubstituteOpen(!substituteOpen)}>Dodaj zamenu</Button>}
             {canCancel && <Button color="error" aria-label="Otkaži trening" sx={{ ml: 'auto' }} disabled={busy || checking || !!presenceDraft} onClick={() => setConfirmCancel(true)}>Otkaži</Button>}
           </Stack>
+          {canAddHistoricalMember && historicalPicker && <Card sx={{ p: { xs: 2, sm: 3 }, mt: 1.5 }}>
+            <Stack spacing={1.25} component="form" onSubmit={async event => {
+              event.preventDefault()
+              if (!historicalMember || presenceDraft) return
+              const result = await change(() => repository!.addHistoricalAttendee(session.id, historicalMember.id))
+              if (result === 'saved' || result === 'refresh-failed') {
+                setHistoricalMemberId('')
+                setHistoricalPicker(false)
+              }
+            }}>
+              <Autocomplete options={availableMembers} value={historicalMember}
+                isOptionEqualToValue={(option, value) => option.id === value.id}
+                getOptionKey={child => child.id}
+                getOptionLabel={child => [child.first_name + ' ' + child.last_name, child.registration_number].filter(Boolean).join(' · ')}
+                onChange={(_, child) => setHistoricalMemberId(child?.id ?? '')}
+                noOptionsText="Nema dostupnih članova"
+                renderInput={params => <TextField {...params} label="Pretraži članove po imenu ili registarskom broju" />} />
+              <Button variant="contained" type="submit" disabled={busy || checking || !!presenceDraft || !historicalMember}>
+                Dodaj člana
+              </Button>
+            </Stack>
+          </Card>}
           {sessionGroup && substituteOpen && <Card sx={{ p: { xs: 2, sm: 3 }, mt: 1.5 }}>
             <Stack spacing={1.25} component="form" onSubmit={async event => {
               event.preventDefault()
