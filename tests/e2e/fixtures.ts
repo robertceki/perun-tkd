@@ -272,12 +272,19 @@ export const test = base.extend<{
         row.cancelled_at = null
         return reply(null)
       }
-      if (['set_presence', 'add_substitute', 'complete_session', 'cancel_session'].includes(name)) {
+      if (['set_presence', 'add_substitute', 'add_historical_attendee', 'complete_session', 'cancel_session'].includes(name)) {
         const row = sessions.find(value => value.id === args.p_session_id)
         if (!row || (row.cancelled_at && name !== 'cancel_session')) return reply({ message: 'Otkazan trening je zaključan.' }, 400)
         const start = Date.parse(row.starts_at_utc)
         if (name === 'cancel_session' && instant < start) return reply({ message: 'Trening još nije počeo.' }, 400)
         if (instant < start - 3_600_000) return reply({ message: openingError }, 400)
+        if (name === 'add_historical_attendee') {
+          const member = children.find(child => child.id === args.p_child_id)
+          if (row.completed_at || row.session_date >= belgrade.format(instant).slice(0, 10) || member?.status !== 'active') {
+            return reply({ message: 'Član nije dodat.' }, 400)
+          }
+          add(row.id, member.id, false)
+        }
         if (name === 'add_substitute') add(row.id, args.p_child_id, true)
         if (name === 'complete_session') row.completed_at ??= now
         if (name === 'cancel_session') row.cancelled_at ??= now

@@ -106,6 +106,30 @@ test('creates a past roll call only after explicit confirmation', async ({ page,
   expect(pastCreates()).toHaveLength(1)
 })
 
+test('finds a member from another group and adds them as a regular historical attendee', async ({ page, calls }) => {
+  await login(page)
+  const main = page.getByRole('main')
+  await expect(main.getByRole('button', { name: 'Dodaj redovnog člana' })).toHaveCount(0)
+  await page.getByRole('navigation').getByRole('button', { name: 'Termini', exact: true }).click()
+  await page.getByLabel('Datum', { exact: true }).filter({ visible: true }).fill(prior)
+  await openTime(main, '18:00').click()
+  await main.getByRole('button', { name: 'Dodaj redovnog člana' }).click()
+  const search = main.getByRole('combobox', { name: 'Pretraži članove po imenu ili registarskom broju' })
+  await search.fill('Ana')
+  await expect(page.getByText('Nema dostupnih članova')).toBeVisible()
+  await search.fill('0008/a')
+  await page.getByRole('option', { name: /Iva Test/ }).click()
+  expect(calls.filter(call => call.name === 'add_historical_attendee')).toHaveLength(0)
+  await main.getByRole('button', { name: 'Dodaj člana', exact: true }).click()
+  await expect(main.getByRole('checkbox', { name: 'Iva Test', exact: true })).not.toBeChecked()
+  expect(calls.filter(call => call.name === 'add_historical_attendee').map(call => call.args)).toEqual([
+    { p_session_id: sessionId(fixtureIds.started, prior), p_child_id: fixtureIds.iva },
+  ])
+  await main.getByRole('button', { name: 'Dodaj redovnog člana' }).click()
+  await search.fill('Iva')
+  await expect(page.getByText('Nema dostupnih članova')).toBeVisible()
+})
+
 test('future preview and cancelled attendance are read-only', async ({ page, calls }) => {
   await login(page)
   const main = page.getByRole('main')
