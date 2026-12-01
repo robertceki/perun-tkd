@@ -21,16 +21,18 @@ const openingDate = new Intl.DateTimeFormat('sr-Latn-RS', {
   timeZone: 'Europe/Belgrade', dateStyle: 'short',
 })
 
-export function AttendancePage({ term, data, club, opening, serverInstant, today, authBusy, verifyBoundary, back }: {
+export function AttendancePage({ term, data, club, opening, serverInstant, today, authBusy, verifyBoundary, verifyPastDate, back }: {
   term: DatedTerm; data: ClubData; club: ClubController; opening: number
   serverInstant: number | undefined; today: string; authBusy: boolean
-  verifyBoundary: (boundary: number) => Promise<boolean | null>; back: () => void
+  verifyBoundary: (boundary: number, notBeforeDate?: string) => Promise<boolean | null>
+  verifyPastDate: (date: string) => Promise<boolean | null>; back: () => void
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   const [presenceDraft, setPresenceDraft] = useState<{ childId: string; value: boolean } | null>(null)
   const [substitute, setSubstitute] = useState('')
   const [substituteOpen, setSubstituteOpen] = useState(false)
+  const [confirmRetroactive, setConfirmRetroactive] = useState(false)
   const [confirmComplete, setConfirmComplete] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [restoreCancellation, setRestoreCancellation] = useState<string | null>(null)
@@ -53,7 +55,9 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
   const present = rows.filter(row => row.present).length
   const sessionGroup = data.groups.find(group => group.id === session?.group_id)
   const options = data.children.filter(child => child.status === 'active' && allowsCompetitionEnrollment(child, sessionGroup) && !rows.some(row => memberHistoryIds(data, child).includes(row.child_id)))
-  const preview = !session && !canStart ? plannedRoster(data, term, today) : []
+  const retroactive = !session && !!today && term.date < today
+  const showPreview = !session && (!canStart || retroactive) && Number.isFinite(term.startsAt)
+  const preview = showPreview ? plannedRoster(data, term, today) : []
   const changes = session && serverInstant !== undefined && serverInstant < term.startsAt &&
     !session.completed_at && !session.cancelled_at && data.terms.some(schedule => schedule.id === session.term_id)
     ? attendanceRosterChanges(data, session, rows) : undefined
@@ -66,12 +70,23 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
     if (!canStart || !rosterRequest || attempted === rosterRequest || busy) return
     setAttempted(rosterRequest)
     void ensureSession(term.date, term.termId, async () => {
-      const verified = await verifyBoundary(opening)
+      const verified = await verifyBoundary(opening, rosterRequest === 'new' ? term.date : undefined)
       if (verified === null) throw new Error('Serversko vreme nije dostupno.')
       if (!verified) throw new Error('Prozivka još nije otvorena.')
       return true
     })
   }, [attempted, busy, canStart, ensureSession, opening, rosterRequest, term.date, term.termId, verifyBoundary])
+
+  async function createRetroactiveSession() {
+    if (busy || authBusy || !retroactive || !confirmRetroactive) return
+    const result = await ensureSession(term.date, term.termId, async () => {
+      const verified = await verifyPastDate(term.date)
+      if (verified === null) throw new Error('Serversko vreme nije dostupno.')
+      if (!verified) throw new Error('Izabrani datum nije prošao.')
+      return true
+    })
+    if (result !== 'failed') setConfirmRetroactive(false)
+  }
 
   async function change(write: () => Promise<void>, cancel = false) {
     if (checking || busy || !canStart || !session || session.cancelled_at) return
@@ -110,10 +125,27 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
       {club.saving || club.loading ? <PendingStatus>Učitavanje spiska treninga…</PendingStatus> : attempted === rosterRequest &&
         <Button type="button" variant="outlined" color="secondary" disabled={busy} onClick={() => setAttempted('')}>{session ? 'Ponovo učitaj spisak' : 'Ponovo otvori trening'}</Button>}
     </div>}
-    {!session && !canStart && Number.isFinite(term.startsAt) && <section>
+    {showPreview && <section>
       <Typography component="h2" variant="h6">Planirani spisak</Typography>
       {preview.length ? <ul className="roll-call-list">{preview.map(child => <li key={child.id}><span>{child.first_name} {child.last_name}</span>{examWarning(child.id)}</li>)}</ul> : <Alert variant="outlined" severity="info" role="status">Nema članova na planiranom spisku.</Alert>}
     </section>}
+    {!session && <>
+      {retroactive && <Button sx={{ mt: 1.5 }} variant="contained" disabled={busy || authBusy}
+        onClick={() => setConfirmRetroactive(true)}>Otvori naknadnu prozivku</Button>}
+      <Dialog open={confirmRetroactive} onClose={() => { if (!club.saving) setConfirmRetroactive(false) }}
+        fullWidth maxWidth="xs" aria-labelledby="retroactive-title" aria-describedby="retroactive-description">
+        <DialogTitle id="retroactive-title">Naknadno evidentiraj trening?</DialogTitle>
+        <DialogContent id="retroactive-description">
+          <Typography>{term.group} · {openingDate.format(term.startsAt)} · {formatTime(term.start)}–{formatTime(term.end)}</Typography>
+          <Typography sx={{ mt: 1 }}>Biće otvorena prozivka za prošli datum. Spisak se formira od upisa koji su važili tog dana i može biti prazan.</Typography>
+          {club.error && <Alert severity="error" sx={{ mt: 1 }}>{club.error}</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={club.saving} onClick={() => setConfirmRetroactive(false)}>Nazad</Button>
+          <Button disabled={busy || authBusy || !retroactive} variant="contained" onClick={() => void createRetroactiveSession()}>Otvori prozivku</Button>
+        </DialogActions>
+      </Dialog>
+    </>}
     {session && <>
       {session.cancelled_at && <>
         <Alert variant="outlined" severity="error" role="status" sx={{ mb: 1.5 }}>Trening je otkazan. Spisak je dostupan samo za pregled.</Alert>
