@@ -146,6 +146,7 @@ function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
   const today = clock.lastInstant === undefined ? '' : belgradeBusinessDate(new Date(clock.lastInstant))
   const currentDate = date || today
   const activeTerm = selected && data ? datedTerms(data, selected.date, retroactiveDay === selected.date ? selected.date : today).find(term => term.termId === selected.termId) : null
+  const printDate = activeTerm?.date ?? currentDate
   const days = currentDate ? week
     ? Array.from({ length: 7 }, (_, i) => moveDate(currentDate, i + 1 - weekday(currentDate)))
     : [currentDate] : []
@@ -216,7 +217,7 @@ function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
                 </ButtonBase>
               })}
             </Stack>}
-            {page === 'Termini' && currentDate && <AttendancePrint date={currentDate} terms={datedTerms(data, currentDate, today)} attendance={data.attendance ?? []} />}
+            {page === 'Termini' && printDate && <AttendancePrint date={printDate} terms={datedTerms(data, printDate, today)} attendance={data.attendance ?? []} />}
             {days.map(day => {
               const terms = datedTerms(data, day, today)
               const missing = today && day < today ? datedTerms(data, day, day).filter(term => !term.session) : []
