@@ -1,4 +1,5 @@
-import { FormControlLabel, Radio } from '@mui/material'
+import { MemberHistory } from './MemberHistory'
+import { FormControlLabel, Radio, Dialog, DialogTitle, DialogContent, DialogActions, Stack } from '@mui/material'
 import { Typography, Box, Alert, Button, TextField } from '@mui/material'
 import { SettingsDetail } from './SettingsDetail'
 import { DirectoryCard } from './DirectoryCard'
@@ -22,6 +23,8 @@ export function ChildrenPage({ data, club, navigate, today, openSchedule, openFe
   const [group, setGroup] = useState('')
   const [draft, setDraft] = useState<Child | null>(null)
   const [links, setLinks] = useState<ChildContact[]>([])
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const previous = data.children.find(c => c.id === draft?.id)
   function edit(child: Child) {
@@ -36,6 +39,9 @@ export function ChildrenPage({ data, club, navigate, today, openSchedule, openFe
     const value = { ...draft, registration_number: draft.registration_number?.trim() ?? '', first_name: draft.first_name.trim(), last_name: draft.last_name.trim(), address: draft.address.trim(), belt: draft.belt.trim(), notes: draft.notes?.trim() ? draft.notes : null }
     const invalid = validateChild(value, links, data, today)
     if (!value.registration_number) invalid.push('Unesite registarski broj člana.')
+    if (value.registration_number && data.children.some(child => child.id !== value.id && child.registration_number === value.registration_number)) {
+      invalid.push('Registarski broj već pripada drugom članu.')
+    }
     if (!today && value.medical_exam_date === previous?.medical_exam_date) delete value.medical_exam_date
     const medicalExamError = validateMedicalExamDate(value.medical_exam_date, today)
     if (medicalExamError) invalid.push(medicalExamError)
@@ -82,8 +88,30 @@ export function ChildrenPage({ data, club, navigate, today, openSchedule, openFe
         <Button type="button" variant="outlined" disabled={links.length >= data.contacts.length} onClick={() => setLinks([...links, { child_id: draft.id, contact_id: '', relationship: '', is_primary: links.length === 0 }])}>Poveži postojeći kontakt</Button>
       </Box><FormActions busy={club.busy} cancel={() => setDraft(null)} />
     </fieldset></form>
-    {previous && openFees && <Button type="button" variant="outlined" disabled={club.busy} sx={{ mt: 1.5 }}
-      onClick={() => openFees(previous.id)}>Evidencija članarina</Button>}
+    {previous && <Stack direction="row" gap={1} useFlexGap flexWrap="wrap" sx={{ mt: 1.5 }}>
+      {openFees && <Button type="button" variant="outlined" disabled={club.busy}
+        onClick={() => openFees(previous.id)}>Evidencija članarina</Button>}
+      <Button type="button" variant="outlined" onClick={() => setHistoryOpen(true)}>Istorija člana</Button>
+      <Button type="button" variant="outlined" color="error" disabled={club.busy} onClick={() => setDeleteOpen(true)}>Obriši člana</Button>
+    </Stack>}
+    {previous && historyOpen && <MemberHistory member={previous} data={data} close={() => setHistoryOpen(false)} />}
+    {previous && <Dialog open={deleteOpen} onClose={() => { if (!club.saving) setDeleteOpen(false) }}
+      aria-labelledby="delete-member-title" aria-describedby="delete-member-description">
+      <DialogTitle id="delete-member-title">Obriši člana?</DialogTitle>
+      <DialogContent>
+        <Typography id="delete-member-description">
+          Profil člana {previous.first_name} {previous.last_name} biće trajno obrisan. Član će biti uklonjen iz grupa i upisa.
+          Sačuvano prisustvo i članarine ostaju u istoriji. Pri ponovnom upisu unesite isti registarski broj.
+        </Typography>
+        {club.error && <Alert severity="error" sx={{ mt: 1.5 }}>{club.error}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button autoFocus disabled={club.saving} onClick={() => setDeleteOpen(false)}>Odustani</Button>
+        <Button color="error" disabled={club.busy} onClick={async () => {
+          if (await club.deleteMember(previous.id) !== 'failed') { setDeleteOpen(false); setDraft(null) }
+        }}>Obriši člana</Button>
+      </DialogActions>
+    </Dialog>}
     </SettingsDetail>
   </>
 
