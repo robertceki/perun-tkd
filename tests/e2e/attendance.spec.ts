@@ -42,6 +42,7 @@ test('home lists today in order and keeps attendance isolated across dates', asy
   await page.getByRole('button', { name: 'Dodaj zamenu' }).click()
   await expect(select.getByRole('option', { name: 'Iva Test' })).toHaveCount(0)
   await page.getByRole('button', { name: /Završi (prozivku|trening)/i }).click()
+  await page.getByRole('dialog', { name: 'Završi prozivku?' }).getByRole('button', { name: 'Završi prozivku' }).click()
   await expect.poll(() => calls.filter(call => call.name === 'complete_session')).toHaveLength(1)
   await expect(main.getByText(/odgovorni trener|created_by|updated_by|poslednja izmena/i).filter({ visible: true })).toHaveCount(0)
   await page.reload()
@@ -57,9 +58,13 @@ test('home lists today in order and keeps attendance isolated across dates', asy
   await expect(presence).toBeVisible()
   await expect(presence).not.toBeChecked()
   await expect(substitute).toHaveCount(0)
+  await page.getByRole('button', { name: 'Nazad na termine' }).click()
+  await page.getByLabel('Datum', { exact: true }).filter({ visible: true }).fill('2026-06-22')
+  await expect(main.getByText('Nema termina za izabrani datum.')).toBeVisible()
   expect(calls.filter(call => call.name === 'ensure_session').map(call => call.args)).toEqual(expect.arrayContaining([
-    { p_session_date: today, p_term_id: fixtureIds.started }, { p_session_date: prior, p_term_id: fixtureIds.started },
+    { p_session_date: today, p_term_id: fixtureIds.started },
   ]))
+  expect(calls.some(call => call.name === 'ensure_session' && call.args.p_session_date === prior)).toBe(false)
   expect(calls.filter(call => call.name === 'set_presence').map(call => call.args)).toEqual([
     { p_session_id: sessionId(fixtureIds.started, today), p_child_id: fixtureIds.ana, p_present: true },
     { p_session_id: sessionId(fixtureIds.started, today), p_child_id: fixtureIds.ana, p_present: false },
@@ -144,6 +149,7 @@ test.describe('after opening and before start', () => {
     await main.getByRole('button', { name: 'Dodaj', exact: true }).click()
     await expect(main.getByRole('checkbox', { name: /Iva Test/ })).toBeEnabled()
     await main.getByRole('button', { name: 'Završi prozivku' }).click()
+    await page.getByRole('dialog', { name: 'Završi prozivku?' }).getByRole('button', { name: 'Završi prozivku' }).click()
     await expect(main.getByText('Prozivka je završena.')).toBeVisible()
     await expect(main.getByRole('button', { name: 'Otkaži trening' })).toHaveCount(0)
     expect(calls.filter(call => call.name !== 'get_server_time').map(call => call.name))
@@ -172,6 +178,7 @@ test.describe('attendance with an expired medical exam', () => {
     await expect(roster.getByText('Lekarski pregled nije unet', { exact: true })).toBeVisible()
 
     await main.getByRole('button', { name: /Završi (prozivku|trening)/i }).click()
+    await page.getByRole('dialog', { name: 'Završi prozivku?' }).getByRole('button', { name: 'Završi prozivku' }).click()
     await expect(main.getByText('Prozivka je završena.', { exact: true })).toBeVisible()
     const id = sessionId(fixtureIds.started, today)
     await expect.poll(() => calls.filter(call => call.name === 'complete_session')).toEqual([
@@ -226,6 +233,7 @@ test('restores a cancelled training only after confirmation and keeps completed 
   const presence = main.getByRole('checkbox', { name: 'Ana Test' })
   await presence.check()
   await main.getByRole('button', { name: 'Završi prozivku' }).click()
+  await page.getByRole('dialog', { name: 'Završi prozivku?' }).getByRole('button', { name: 'Završi prozivku' }).click()
   await expect(main.getByRole('status').filter({ hasText: 'Prozivka je završena.' })).toBeVisible()
   await main.getByRole('button', { name: 'Otkaži trening' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Otkaži', exact: true }).click()
@@ -366,4 +374,22 @@ test('deletes a profile on confirmation and reconnects attendance on re-enrollme
   await page.getByRole('button', { name: 'Istorija člana' }).click()
   await expect(page.getByRole('dialog', { name: 'Istorija člana' }).getByText('Ana Test · Prisutan')).toBeVisible()
   expect(calls.find(call => call.name === 'save_child')?.args.p_child).not.toMatchObject({ id: fixtureIds.ana })
+})
+
+test.describe('recovering presence when the post-save read fails', () => {
+  test.use({ failRefreshAfterPresence: true })
+
+  test('confirms the saved value after reloading without sending a duplicate write', async ({ page, calls }) => {
+    await login(page)
+    const main = page.getByRole('main')
+    await openTime(main, '18:00').click()
+    const presence = main.getByRole('checkbox', { name: 'Ana Test' })
+    await presence.check()
+    await expect(main.getByText(/Izmene su sačuvane, ali osvežavanje nije uspelo/)).toBeVisible()
+    await main.getByRole('button', { name: 'Ponovo učitaj podatke' }).click()
+    await expect(presence).toBeEnabled()
+    await expect(presence).toBeChecked()
+    await expect(main.getByText(/Izmena prisustva još nije potvrđena/)).toHaveCount(0)
+    expect(calls.filter(call => call.name === 'set_presence')).toHaveLength(1)
+  })
 })

@@ -14,6 +14,7 @@ export function TermsPage({ data, club, navigate, today }: { data: ClubData; clu
   const [draft, setDraft] = useState<WeeklyTerm | null>(null)
   const [scheduleDay, setScheduleDay] = useState<number | null>(null)
   const [assignments, setAssignments] = useState<TermAssignment[]>([])
+  const [conflicts, setConflicts] = useState<WeeklyTerm[]>([])
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const previous = data.terms.find(t => t.id === draft?.id)
@@ -26,7 +27,21 @@ export function TermsPage({ data, club, navigate, today }: { data: ClubData; clu
   async function submit(event: FormEvent) {
     event.preventDefault(); if (!draft) return
     const invalid = validateTerm(draft, assignments, data); setErrors(invalid)
-    if (!invalid.length && await club.saveTerm(draft, assignments) === 'saved') setDraft(null)
+    if (invalid.length) return
+    const start = formatTime(draft.starts_at)
+    const end = formatTime(draft.ends_at)
+    if (draft.active && (!previous?.active || draft.weekday !== previous.weekday ||
+        start !== formatTime(previous.starts_at) || end !== formatTime(previous.ends_at))) {
+      const overlapping = data.terms.filter(term => term.id !== draft.id && term.active && term.weekday === draft.weekday &&
+        start < formatTime(term.ends_at) && formatTime(term.starts_at) < end)
+      if (overlapping.length) { setConflicts(overlapping); return }
+    }
+    await saveTerm()
+  }
+  async function saveTerm() {
+    if (!draft) return
+    const result = await club.saveTerm(draft, assignments)
+    if (result !== 'failed') { setConflicts([]); setDraft(null) }
   }
   async function removeTerm() {
     if (!draft || !canDelete || club.busy) return
@@ -88,6 +103,19 @@ export function TermsPage({ data, club, navigate, today }: { data: ClubData; clu
       <Button type="button" color="error" variant="outlined" disabled={club.busy || !canDelete} onClick={() => setDeleteOpen(true)}>Obriši termin</Button>
     </Box>}
     </SettingsDetail>
+    <Dialog open={conflicts.length > 0} onClose={() => { if (!club.saving) setConflicts([]) }}
+      aria-labelledby="overlap-title" aria-describedby="overlap-description">
+      <DialogTitle id="overlap-title">Termini se preklapaju</DialogTitle>
+      <DialogContent>
+        <DialogContentText id="overlap-description">Ovaj termin se preklapa sa aktivnim nedeljnim terminima:</DialogContentText>
+        <ul>{conflicts.map(term => <li key={term.id}>{data.groups.find(group => group.id === term.group_id)?.name} · {formatTime(term.starts_at)}–{formatTime(term.ends_at)}</li>)}</ul>
+        {club.error && <Alert severity="error">{club.error}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button autoFocus disabled={club.saving} onClick={() => setConflicts([])}>Nazad</Button>
+        <Button disabled={club.busy} onClick={() => void saveTerm()}>Sačuvaj termin</Button>
+      </DialogActions>
+    </Dialog>
     <Dialog open={deleteOpen} onClose={() => { if (!club.saving) setDeleteOpen(false) }} fullWidth maxWidth="xs"
       aria-labelledby="delete-term-title" aria-describedby="delete-term-description">
       <DialogTitle id="delete-term-title">Obriši nedeljni termin?</DialogTitle>

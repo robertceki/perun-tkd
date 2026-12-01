@@ -7,7 +7,7 @@ import { useClubData } from './hooks/useClubData'
 import { AppShell, type Page } from './components/AppShell'
 import { AuthScreen } from './components/AuthScreen'
 import { AttendancePage } from './components/AttendancePage'
-import { groupRoster, plannedRoster } from './domain/attendanceRoster'
+import { attendanceRosterChanges, plannedRoster } from './domain/attendanceRoster'
 import { TermList, type DatedTerm } from './components/DashboardPage'
 import { SettingsPage, type SettingsTab } from './components/SettingsPage'
 import { PendingStatus, Feedback, Field } from './components/Feedback'
@@ -52,7 +52,7 @@ function datedTerms(data: ClubData, date: string, today: string): DatedTerm[] {
   const results = new Map<string, DatedTerm>()
   for (const term of data.terms) {
     if (term.weekday !== weekday(date)) continue
-    if (date >= today && !term.active) continue
+    if (!today || date < today || !term.active) continue
     results.set(term.id, {
       termId: term.id, date, group: data.groups.find(group => group.id === term.group_id)?.name ?? 'Grupa',
       start: term.starts_at, end: term.ends_at, startsAt: localStart(date, term.starts_at),
@@ -167,12 +167,13 @@ function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
     if (!data) return [term.termId, 0]
     const session = term.session
     if (!session) return [term.termId, plannedRoster(data, term, today).length]
-    const ids = new Set((data.attendance ?? []).filter(row => row.session_id === session.id).map(row => row.child_id))
+    const rows = (data.attendance ?? []).filter(row => row.session_id === session.id)
     if (clock.instant !== undefined && clock.instant < term.startsAt && !session.completed_at && !session.cancelled_at &&
         data.terms.some(schedule => schedule.id === session.term_id)) {
-      for (const child of groupRoster(data, session.group_id)) ids.add(child.id)
+      const { additions, removals } = attendanceRosterChanges(data, session, rows)
+      return [term.termId, rows.length + additions.length - removals.length]
     }
-    return [term.termId, ids.size]
+    return [term.termId, rows.length]
   }))
   return <AppShell page={page} navigate={navigate} trainer={trainer} busy={club.saving || authBusy} logout={logout}>
     <Feedback errors={[authError, club.error].filter(Boolean)} message={club.notice} />

@@ -50,7 +50,7 @@ export function ChildrenPage({ data, club, navigate, today, openSchedule, openFe
   }
   const filterCount = Number(status !== 'all') + Number(!!group) + Number(memberType !== 'all') + Number(medicalWarningOnly)
   const list = data.children.map(child => ({ child, medicalExam: getMedicalExamDetails(child.medical_exam_date, today) }))
-    .filter(({ child: c, medicalExam }) => (memberType === 'all' || (c.member_type ?? 'recreational') === memberType) && (!medicalWarningOnly || isMedicalExamWarning(medicalExam.status)) && `${c.first_name} ${c.last_name}`.toLocaleLowerCase('sr-Latn').includes(query.toLocaleLowerCase('sr-Latn')) && (status === 'all' || c.status === status) && (!group || c.main_group_id === group || c.competition_group_id === group))
+    .filter(({ child: c, medicalExam }) => (memberType === 'all' || (c.member_type ?? 'recreational') === memberType) && (!medicalWarningOnly || isMedicalExamWarning(medicalExam.status)) && `${c.first_name} ${c.last_name} ${c.registration_number ?? ""}`.toLocaleLowerCase('sr-Latn').includes(query.toLocaleLowerCase('sr-Latn')) && (status === 'all' || c.status === status) && (!group || c.main_group_id === group || c.competition_group_id === group))
   if (draft) return <>
     <SettingsDetail busy={club.busy} backLabel="Nazad na spisak članova" onBack={() => setDraft(null)}><Typography component="h2" variant="h6" sx={{ mb: 1.25 }}>{previous ? 'Uredi člana' : 'Novi član'}</Typography><Feedback errors={errors} /><form onSubmit={submit} className={draft.member_type === 'competitor' ? 'competitor-form' : undefined}><fieldset disabled={club.busy}>
       {draft.member_type === 'competitor' && <Alert variant="outlined" severity="info" role="note" sx={{ mb: 1.5 }}>Polja označena zvezdicom (*) su obavezna. Potreban je jedan glavni kontakt.</Alert>}
@@ -121,7 +121,7 @@ export function ChildrenPage({ data, club, navigate, today, openSchedule, openFe
 
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
       <Box sx={{ flex: 1, minWidth: 0, '& > *': { mb: 0 } }}>
-        <Field label="Pretraži članove" type="search" placeholder="Ime i prezime" value={query} onChange={e => { setQuery(e.target.value) }} />
+        <Field label="Pretraži članove" type="search" placeholder="Ime, prezime ili registarski broj" value={query} onChange={e => { setQuery(e.target.value) }} />
       </Box>
       <Button type="button" variant="outlined" aria-expanded={filtersOpen} aria-controls="child-filters"
         onClick={() => setFiltersOpen(!filtersOpen)}>Filteri{filterCount > 0 ? ` (${filterCount})` : ''}</Button>
