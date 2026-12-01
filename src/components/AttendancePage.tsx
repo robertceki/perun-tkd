@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { getMedicalExamDetails } from '../domain/medicalExam'
 import { MedicalExamStatus } from './MedicalExamStatus'
 import { formatTime } from '../domain/validation'
-import type { ClubData } from '../domain/types'
+import type { ClubData, SessionAttendance } from '../domain/types'
 import type { ClubController } from '../hooks/useClubData'
 import { repository } from '../lib/repository'
 import type { DatedTerm } from './DashboardPage'
@@ -30,6 +30,7 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   const [presenceDraft, setPresenceDraft] = useState<{ childId: string; value: boolean } | null>(null)
+  const [removing, setRemoving] = useState<SessionAttendance | null>(null)
   const [historicalPicker, setHistoricalPicker] = useState(false)
   const [historicalMemberId, setHistoricalMemberId] = useState('')
   const [substitute, setSubstitute] = useState('')
@@ -195,6 +196,10 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
               <Typography fontWeight={650} sx={{ flex: 1 }}>{name}</Typography>
               {examWarning(row.child_id)}
             </Box>
+            {canAddHistoricalMember && row.manual_historical && !row.is_substitute &&
+              <Button color="error" size="small" sx={{ ml: 1, mb: .5 }}
+                aria-label={`Ukloni sa prozivke: ${name}`} disabled={busy || checking || !!presenceDraft}
+                onClick={() => setRemoving(row)}>Ukloni sa prozivke</Button>}
           </Card>
         })}</Stack>}
         {presenceDraft && !session.cancelled_at && <Box sx={{ mb: 2 }}>
@@ -253,6 +258,24 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
               <Button variant="contained" type="submit" disabled={busy || checking || !!presenceDraft || !options.some(child => child.id === substitute)}>Dodaj</Button>
             </Stack>
           </Card>}
+          <Dialog open={removing !== null && canAddHistoricalMember}
+            onClose={() => { if (!checking && !club.saving) setRemoving(null) }}
+            fullWidth maxWidth="xs" aria-labelledby="remove-attendee-title" aria-describedby="remove-attendee-description">
+            <DialogTitle id="remove-attendee-title">Ukloni člana sa prozivke?</DialogTitle>
+            <DialogContent id="remove-attendee-description">
+              {removing && <Typography>{removing.child_first_name} {removing.child_last_name} · {openingDate.format(term.startsAt)}</Typography>}
+              <Typography sx={{ mt: 1 }}>Član i njegova oznaka prisustva biće uklonjeni sa ove prozivke.</Typography>
+              {club.error && <Alert severity="error" sx={{ mt: 1 }}>{club.error}</Alert>}
+            </DialogContent>
+            <DialogActions>
+              <Button autoFocus disabled={checking || club.saving} onClick={() => setRemoving(null)}>Nazad</Button>
+              <Button color="error" variant="contained" disabled={busy || checking || !!presenceDraft} onClick={async () => {
+                if (!removing || !canAddHistoricalMember || presenceDraft) return
+                const result = await change(() => repository!.removeHistoricalAttendee(session.id, removing.child_id, removing.created_at))
+                if (result === 'saved' || result === 'refresh-failed') setRemoving(null)
+              }}>Ukloni</Button>
+            </DialogActions>
+          </Dialog>
           <Dialog open={confirmComplete && !session.completed_at} onClose={() => { if (!checking && !club.saving) setConfirmComplete(false) }}
             aria-labelledby="complete-training-title" aria-describedby="complete-training-description">
             <DialogTitle id="complete-training-title">Završi prozivku?</DialogTitle>

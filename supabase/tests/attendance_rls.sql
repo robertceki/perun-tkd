@@ -69,6 +69,7 @@ declare
   original public.training_sessions;
   reopened public.training_sessions;
   manual_session public.training_sessions;
+  manual_created_at timestamptz;
   historical_member uuid := gen_random_uuid();
   cancelled_snapshot public.training_sessions;
   kid_data jsonb;
@@ -282,7 +283,35 @@ begin
       and child_first_name='Historical' and child_registration_number='0009/H') then
     raise exception 'Historical manual attendance did not preserve the regular snapshot';
   end if;
+  select created_at into strict manual_created_at from public.session_attendance
+  where session_id=manual_session.id and child_id=historical_member and manual_historical;
+  begin
+    perform public.remove_historical_attendee(original.id,kid,(
+      select created_at from public.session_attendance where session_id=original.id and child_id=kid));
+    raise exception 'Automatically added attendee removed';
+  exception when raise_exception then
+    if sqlerrm <> 'Uklanjanje je dozvoljeno samo za ručno dodate redovne članove.' then raise; end if;
+  end;
+  perform public.remove_historical_attendee(manual_session.id,historical_member,manual_created_at);
+  perform public.remove_historical_attendee(manual_session.id,historical_member,manual_created_at);
+  if exists(select 1 from public.session_attendance where session_id=manual_session.id) then
+    raise exception 'Manual attendee remained after removal';
+  end if;
+  perform public.add_historical_attendee(manual_session.id,historical_member);
+  begin
+    perform public.remove_historical_attendee(manual_session.id,historical_member,manual_created_at);
+    raise exception 'Stale removal deleted re-added row';
+  exception when raise_exception then
+    if sqlerrm <> 'Zapis se promenio. Ponovo učitajte prozivku.' then raise; end if;
+  end;
+  perform set_config('tkd.r1_manual_session',manual_session.id::text,true);
   perform public.complete_session(manual_session.id);
+  begin
+    perform public.remove_historical_attendee(manual_session.id,historical_member,manual_created_at);
+    raise exception 'Closed historical attendance removal succeeded';
+  exception when raise_exception then
+    if sqlerrm <> 'Uklanjanje je dozvoljeno samo na otvorenoj prozivci za prošli datum.' then raise; end if;
+  end;
   begin
     perform public.add_historical_attendee(manual_session.id,kid);
     raise exception 'Closed historical attendance write succeeded';
@@ -394,6 +423,17 @@ begin
         and a.actor_id=s.created_by and a.before_row->>'cancelled_at' is not null
         and a.after_row->>'cancelled_at' is null) then
     raise exception 'Missing trusted restore audit';
+  end if;
+  if not exists(select 1 from tkd_private.attendance_audit a join public.training_sessions s
+    on s.id=current_setting('tkd.r1_manual_session')::uuid
+    where a.entity='session_attendance' and a.operation='DELETE'
+      and a.before_row->>'session_id'=s.id::text and a.before_row->>'manual_historical'='true'
+      and a.before_row->>'present'='true' and a.after_row is null and a.actor_id=s.created_by) then
+    raise exception 'Missing manual attendance removal audit';
+  end if;
+  if has_function_privilege('anon','public.remove_historical_attendee(uuid,uuid,timestamptz)','EXECUTE')
+    or has_table_privilege('authenticated','public.session_attendance','DELETE') then
+    raise exception 'Historical removal granted overly broad access';
   end if;
   if has_function_privilege('anon','public.restore_session(uuid,timestamptz)','EXECUTE') then
     raise exception 'Anonymous restore RPC granted';

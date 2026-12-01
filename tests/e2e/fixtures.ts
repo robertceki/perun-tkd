@@ -82,11 +82,11 @@ export const test = base.extend<{
     const expiresAt = Math.floor(Date.parse(initialTime) / 1000) + 86_400
     const token = Buffer.from(JSON.stringify({ sub: user.id, exp: expiresAt })).toString('base64url')
     const headers = { 'access-control-allow-origin': '*' }
-    function add(id: string, childId: string, substitute: boolean) {
+    function add(id: string, childId: string, substitute: boolean, manual = false) {
       const person = children.find(row => row.id === childId)
       if (person && !attendance.some(row => row.session_id === id && row.child_id === childId)) {
         attendance.push({ ...actor, session_id: id, child_id: childId, child_first_name: person.first_name,
-          child_last_name: person.last_name, child_registration_number: person.registration_number, present: false, is_substitute: substitute })
+          child_last_name: person.last_name, child_registration_number: person.registration_number, present: false, is_substitute: substitute, manual_historical: manual })
       }
     }
     sessions.push({ ...actor, id: sessionId(fixtureIds.started, prior), term_id: fixtureIds.started,
@@ -272,7 +272,7 @@ export const test = base.extend<{
         row.cancelled_at = null
         return reply(null)
       }
-      if (['set_presence', 'add_substitute', 'add_historical_attendee', 'complete_session', 'cancel_session'].includes(name)) {
+      if (['set_presence', 'add_substitute', 'add_historical_attendee', 'remove_historical_attendee', 'complete_session', 'cancel_session'].includes(name)) {
         const row = sessions.find(value => value.id === args.p_session_id)
         if (!row || (row.cancelled_at && name !== 'cancel_session')) return reply({ message: 'Otkazan trening je zaključan.' }, 400)
         const start = Date.parse(row.starts_at_utc)
@@ -283,7 +283,20 @@ export const test = base.extend<{
           if (row.completed_at || row.session_date >= belgrade.format(instant).slice(0, 10) || member?.status !== 'active') {
             return reply({ message: 'Član nije dodat.' }, 400)
           }
-          add(row.id, member.id, false)
+          add(row.id, member.id, false, true)
+        }
+        if (name === 'remove_historical_attendee') {
+          if (row.completed_at || row.session_date >= belgrade.format(instant).slice(0, 10)) {
+            return reply({ message: 'Prozivka je zaključana.' }, 400)
+          }
+          const index = attendance.findIndex(entry => entry.session_id === row.id && entry.child_id === args.p_child_id)
+          if (index >= 0) {
+            const entry = attendance[index]
+            if (!entry.manual_historical || entry.created_at !== args.p_expected_created_at) {
+              return reply({ message: 'Red nije moguće ukloniti.' }, 400)
+            }
+            attendance.splice(index, 1)
+          }
         }
         if (name === 'add_substitute') add(row.id, args.p_child_id, true)
         if (name === 'complete_session') row.completed_at ??= now

@@ -50,6 +50,11 @@ export function createClubRepository(client: SupabaseClient) {
     async addHistoricalAttendee(sessionId: string, childId: string): Promise<void> {
       await rpc('add_historical_attendee', { p_session_id: sessionId, p_child_id: childId })
     },
+    async removeHistoricalAttendee(sessionId: string, childId: string, expectedCreatedAt: string): Promise<void> {
+      await rpc('remove_historical_attendee', {
+        p_session_id: sessionId, p_child_id: childId, p_expected_created_at: expectedCreatedAt,
+      })
+    },
     async addSubstitute(sessionId: string, childId: string): Promise<void> {
       await rpc('add_substitute', { p_session_id: sessionId, p_child_id: childId })
     },
