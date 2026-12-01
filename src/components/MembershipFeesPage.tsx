@@ -1,3 +1,4 @@
+import { memberFeeMonths } from '../domain/memberHistory'
 import { useState } from 'react'
 import { Alert, Button, Card, Checkbox, Stack, TextField, Typography } from '@mui/material'
 import type { ClubData } from '../domain/types'
@@ -26,7 +27,7 @@ export function MembershipFeesPage({ data, club, today, memberId, selectMember }
   const member = data.children.find(child => child.id === memberId)
   const month = today.slice(0, 7) + '-01'
   const day = Number(today.slice(8, 10))
-  const paid = new Set(data.membershipFees.filter(row => row.fee_month === month && row.paid_on).map(row => row.child_id))
+  const paid = new Set(data.children.filter(child => memberFeeMonths(data, child).get(month)).map(child => child.id))
   const paused = new Set(data.membershipPauses.filter(row => row.paused_until && row.paused_until >= today).map(row => row.child_id))
   const pending = today && day >= 15
     ? data.children.filter(child => child.status === 'active' && !paid.has(child.id) && !paused.has(child.id))
@@ -63,7 +64,7 @@ function MemberFees({ data, club, today, member }: {
   const pause = data.membershipPauses?.find(row => row.child_id === member.id)
   const [pausedUntil, setPausedUntil] = useState(pause?.paused_until ?? '')
   const [note, setNote] = useState(pause?.note ?? '')
-  const fees = new Map(data.membershipFees?.filter(row => row.child_id === member.id).map(row => [row.fee_month, row.paid_on]))
+  const fees = memberFeeMonths(data, member)
   const months = last <= currentMonth ? monthsBetween(first, last) : []
   const paused = !!pause?.paused_until && pause.paused_until >= today
   const payment = fees.get(currentMonth + '-01')

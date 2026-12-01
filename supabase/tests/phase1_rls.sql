@@ -42,6 +42,10 @@ declare
   kid_id uuid := gen_random_uuid();
   parent_id uuid := gen_random_uuid();
   child_data jsonb;
+  schedule_id uuid := gen_random_uuid();
+  past_date date := (clock_timestamp() at time zone 'Europe/Belgrade')::date - 7;
+  past_session public.training_sessions;
+  new_id uuid := gen_random_uuid();
   links jsonb;
 begin
   if not tkd_private.is_active_trainer() then raise exception 'Approved trainer is not active'; end if;
@@ -88,6 +92,27 @@ begin
   if not exists(select 1 from public.membership_reminder_pauses where child_id=kid_id and paused_until is null and note='') then
     raise exception 'Reminder pause was not cleared';
   end if;
+  insert into public.weekly_terms(id,group_id,weekday,starts_at,ends_at,trainer_id)
+    values(schedule_id,group_id,extract(isodow from past_date)::integer,'09:00','10:00',tkd_private.current_trainer());
+  insert into public.term_assignments(term_id,child_id,valid_from) values(schedule_id,kid_id,past_date);
+  past_session := public.ensure_session(past_date,schedule_id);
+  perform public.set_presence(past_session.id,kid_id,true);
+  perform public.delete_member(kid_id);
+  if exists(select 1 from public.children where id=kid_id)
+    or exists(select 1 from public.child_contacts where child_id=kid_id)
+    or exists(select 1 from public.term_assignments where child_id=kid_id)
+    or not exists(select 1 from public.contacts where id=parent_id)
+    or not exists(select 1 from public.session_attendance where session_id=past_session.id
+      and child_id=kid_id and child_first_name='R1' and child_registration_number='0001/A' and present)
+    or (select count(*) from public.membership_fees where child_id=kid_id and paid_on is not null)<>2
+    or not exists(select 1 from public.retired_member_identities where child_id=kid_id and registration_number='0001/A') then
+    raise exception 'Member deletion did not preserve profiles history or shared contacts correctly';
+  end if;
+  perform public.save_child(child_data || jsonb_build_object('id',new_id,'first_name','Returned'),
+    jsonb_build_array(jsonb_build_object('child_id',new_id,'contact_id',parent_id,'relationship','parent','is_primary',true)));
+  if not exists(select 1 from public.children where id=new_id and registration_number='0001/A') then
+    raise exception 'Registration number was not reusable for a new profile';
+  end if;
   begin
     insert into public.membership_fees values(kid_id,date '2026-04-01',null,'R1 Child','0001/A');
     raise exception 'Direct membership fee write succeeded';
@@ -111,6 +136,12 @@ begin
   if exists(select 1 from public.membership_fees) or exists(select 1 from public.membership_reminder_pauses) then
     raise exception 'Nontrainer can see fee records';
   end if;
+  begin
+    perform public.delete_member(gen_random_uuid());
+    raise exception 'Nontrainer deleted a member';
+  exception when raise_exception then
+    if sqlerrm <> 'Pristup je dozvoljen samo aktivnim trenerima.' then raise; end if;
+  end;
   begin
     perform public.save_membership_fees(gen_random_uuid(),array[date '2026-01-01'],null);
     raise exception 'Nontrainer recorded payment';

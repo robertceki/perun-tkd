@@ -76,6 +76,7 @@ export function useClubData(trainerKey: string | null) {
       save(() => repository!.saveMembershipFees(childId, months, paidOn)),
     saveMembershipPause: (childId: string, until: string | null, note: string) =>
       save(() => repository!.saveMembershipPause(childId, until, note)),
+    deleteMember: (id: string) => save(() => repository!.deleteMember(id)),
     deleteGroup: (id: string) => save(() => repository!.deleteGroup(id)),
     removeGroupMember: (groupId: string, childId: string) => save(() => repository!.removeGroupMember(groupId, childId)),
     saveContact: (value: Contact) => save(() => repository!.saveContact(value)), saveGroup: (value: Group) => save(() => repository!.saveGroup(value)), saveChild: (value: Child, links: ChildContact[]) => save(() => repository!.saveChild(value, links)), saveTerm: (value: WeeklyTerm, assignments: TermAssignment[]) => save(() => repository!.saveTerm(value, assignments)) }
