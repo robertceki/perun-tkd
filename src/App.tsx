@@ -117,11 +117,16 @@ function useServerClock(startsAt?: number) {
     const timer = window.setTimeout(() => void refresh(), delay)
     return () => window.clearTimeout(timer)
   }, [startsAt, refresh, sample, error])
-  const verifyBoundary = useCallback(async (boundary: number) => {
+  const verifyBoundary = useCallback(async (boundary: number, notBeforeDate?: string) => {
     const instant = await refresh()
-    return instant === null ? null : instant >= boundary
+    return instant === null ? null : instant >= boundary &&
+      (!notBeforeDate || notBeforeDate >= belgradeBusinessDate(new Date(instant)))
   }, [refresh])
-  return { instant: error ? undefined : sample?.instant, lastInstant: sample?.instant, error, refresh, verifyBoundary }
+  const verifyPastDate = useCallback(async (date: string) => {
+    const instant = await refresh()
+    return instant === null ? null : date < belgradeBusinessDate(new Date(instant))
+  }, [refresh])
+  return { instant: error ? undefined : sample?.instant, lastInstant: sample?.instant, error, refresh, verifyBoundary, verifyPastDate }
 }
 
 function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
@@ -131,6 +136,7 @@ function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
   const [tab, setTab] = useState<SettingsTab>('Članovi')
   const [date, setDate] = useState('')
   const [week, setWeek] = useState(false)
+  const [retroactiveDay, setRetroactiveDay] = useState('')
   const [selected, setSelected] = useState<DatedTerm | null>(null)
   const termList = useRef<HTMLDivElement>(null)
   const club = useClubData(trainerKey)
@@ -139,7 +145,7 @@ function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
   const clock = useServerClock(latestTerm ? latestTerm.startsAt : selected?.startsAt)
   const today = clock.lastInstant === undefined ? '' : belgradeBusinessDate(new Date(clock.lastInstant))
   const currentDate = date || today
-  const activeTerm = selected && data ? datedTerms(data, selected.date, today).find(term => term.termId === selected.termId) : null
+  const activeTerm = selected && data ? datedTerms(data, selected.date, retroactiveDay === selected.date ? selected.date : today).find(term => term.termId === selected.termId) : null
   const days = currentDate ? week
     ? Array.from({ length: 7 }, (_, i) => moveDate(currentDate, i + 1 - weekday(currentDate)))
     : [currentDate] : []
@@ -158,6 +164,13 @@ function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
       setPage('Podešavanja')
     } else setPage(next)
     setSelected(null)
+    setRetroactiveDay('')
+  }
+
+  function changeCalendarDate(value: string) {
+    setDate(value)
+    setSelected(null)
+    setRetroactiveDay('')
   }
 
   const todayTerms = data && today ? datedTerms(data, today, today) : []
@@ -192,13 +205,13 @@ function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
           <div hidden={page !== 'Termini'}>
             <Typography component="h1" tabIndex={-1} variant="h4" sx={{ mb: 2.5, fontSize: { xs: "1.8rem", sm: "2.2rem" } }}>Termini</Typography>
             <Field label="Datum" type="date" min="0001-01-07" max="9999-12-24" value={currentDate} onChange={event => {
-              if (!event.target.value || event.target.validity.valid) setDate(event.target.value)
+              if (!event.target.value || event.target.validity.valid) changeCalendarDate(event.target.value)
             }} />
             {currentDate && <Stack direction="row" gap={1} role="group" aria-label="Dani" sx={{ overflowX: 'auto', scrollbarWidth: 'none', mb: 2 }}>
               {['PON', 'UTO', 'SRE', 'ČET', 'PET', 'SUB', 'NED', 'Svi dani'].map((label, index) => {
                 const day = index === 7 ? currentDate : moveDate(currentDate, index + 1 - weekday(currentDate))
                 const active = index === 7 ? week : !week && day === currentDate
-                return <ButtonBase key={label} aria-pressed={active} onClick={() => { setWeek(index === 7); setDate(day) }} sx={{ flexShrink: 0, minWidth: 44, minHeight: 48, '&.Mui-focusVisible span': { outline: '2px solid', outlineOffset: 2 } }}>
+                return <ButtonBase key={label} aria-pressed={active} onClick={() => { setWeek(index === 7); changeCalendarDate(day) }} sx={{ flexShrink: 0, minWidth: 44, minHeight: 48, '&.Mui-focusVisible span': { outline: '2px solid', outlineOffset: 2 } }}>
                   <Box component="span" sx={{ display: 'grid', placeItems: 'center', minHeight: 30, px: 1.25, border: '1px solid', borderColor: active ? 'primary.main' : '#ded6c7', bgcolor: active ? 'primary.main' : 'background.paper', borderRadius: '24px', fontSize: { xs: '.9375rem', sm: '.8125rem' }, fontWeight: 700 }}>{label}</Box>
                 </ButtonBase>
               })}
@@ -206,14 +219,25 @@ function AuthorizedApp({ trainerKey, trainer, logout, authBusy, authError }: {
             {page === 'Termini' && currentDate && <AttendancePrint date={currentDate} terms={datedTerms(data, currentDate, today)} attendance={data.attendance ?? []} />}
             {days.map(day => {
               const terms = datedTerms(data, day, today)
-              return <Box component="section" key={day} sx={{ mb: 2 }}>{week && <Typography component="h2" fontWeight={800}>{day}</Typography>}<TermList terms={terms} open={setSelected} selected={selected} counts={counts(terms)} /></Box>
+              const missing = today && day < today ? datedTerms(data, day, day).filter(term => !term.session) : []
+              return <Box component="section" key={day} sx={{ mb: 2 }}>
+                {week && <Typography component="h2" fontWeight={800}>{day}</Typography>}
+                <TermList terms={terms} open={setSelected} selected={selected} counts={counts(terms)} />
+                {missing.length > 0 && <>
+                  <Button sx={{ mt: 1 }} aria-expanded={retroactiveDay === day} disabled={clock.error || authBusy}
+                    onClick={() => { setSelected(null); setRetroactiveDay(retroactiveDay === day ? '' : day) }}>
+                    Naknadno evidentiraj trening
+                  </Button>
+                  {retroactiveDay === day && <TermList terms={missing} open={setSelected} selected={selected} counts={counts(missing)} />}
+                </>}
+              </Box>
             })}
           </div>
         </div>
         {selected && activeTerm && <AttendancePage key={selected.date + '/' + selected.termId} term={activeTerm}
           data={data} club={club} opening={activeTerm.startsAt - rollCallLeadTime}
           serverInstant={clock.instant} today={clock.error ? '' : today} authBusy={authBusy}
-          verifyBoundary={clock.verifyBoundary} back={closeTerm} />}
+          verifyBoundary={clock.verifyBoundary} verifyPastDate={clock.verifyPastDate} back={closeTerm} />}
         {selected && !activeTerm && <Alert severity="warning" action={<Button color="inherit" onClick={closeTerm}>Nazad na termine</Button>}>Termin više nije dostupan.</Alert>}
       </div>
       <div hidden={page !== 'Podešavanja'}><SettingsPage tab={tab} select={setTab} data={data} club={club} navigate={navigate} today={clock.error ? '' : today} /></div>
