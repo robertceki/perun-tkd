@@ -325,6 +325,27 @@ test('restores a cancelled training only after confirmation and keeps completed 
   ])
 })
 
+test('daily print follows the opened training date in the weekly view', async ({ page, calls }) => {
+  await login(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Termini', exact: true }).click()
+  await page.getByRole('button', { name: 'Svi dani', exact: true }).click()
+  const report = page.locator('.attendance-print')
+  const date = report.locator('header time')
+  await expect(date).toHaveAttribute('datetime', today)
+
+  await openTime(page.getByRole('main'), '16:00').click()
+  await expect(page.locator('main time[datetime="2026-07-07"]')).toBeVisible()
+  await expect(date).toHaveAttribute('datetime', '2026-07-07')
+  await expect(report.locator('section h2')).toHaveText(['Pioniri · 16:00–21:00'])
+  expect(calls.filter(call => call.name === 'ensure_session')).toHaveLength(0)
+
+  await page.getByRole('button', { name: 'Nazad na termine' }).click()
+  await expect(date).toHaveAttribute('datetime', today)
+  await expect(report.locator('section h2')).toHaveText([
+    'Pioniri · 17:00–21:00', 'Pioniri · 18:00–21:00', 'Pioniri · 20:00–21:00',
+  ])
+})
+
 test('daily print keeps the registration number captured with attendance', async ({ page, calls }) => {
   await login(page)
   const navigation = page.getByRole('navigation')
