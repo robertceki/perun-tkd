@@ -1,6 +1,7 @@
 import { PendingStatus } from './Feedback'
 import { allowsCompetitionEnrollment } from '../domain/competitorProfile'
-import { groupRoster, plannedRoster } from '../domain/attendanceRoster'
+import { memberHistoryIds } from '../domain/memberHistory'
+import { attendanceRosterChanges, plannedRoster } from '../domain/attendanceRoster'
 import { useEffect, useRef, useState } from 'react'
 import { getMedicalExamDetails } from '../domain/medicalExam'
 import { MedicalExamStatus } from './MedicalExamStatus'
@@ -30,6 +31,7 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
   const [presenceDraft, setPresenceDraft] = useState<{ childId: string; value: boolean } | null>(null)
   const [substitute, setSubstitute] = useState('')
   const [substituteOpen, setSubstituteOpen] = useState(false)
+  const [confirmComplete, setConfirmComplete] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [restoreCancellation, setRestoreCancellation] = useState<string | null>(null)
   const [attempted, setAttempted] = useState('')
@@ -39,6 +41,10 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
   const canStart = !authBusy && serverInstant !== undefined && serverInstant >= opening
   const canCancel = serverInstant !== undefined && serverInstant >= term.startsAt
   const rows = (data.attendance ?? []).filter(row => row.session_id === session?.id)
+  const savedPresence = presenceDraft ? rows.find(row => row.child_id === presenceDraft.childId)?.present : undefined
+  useEffect(() => {
+    if (presenceDraft && savedPresence === presenceDraft.value) setPresenceDraft(null)
+  }, [presenceDraft, savedPresence])
   const childrenById = new Map(data.children.map(child => [child.id, child]))
   function examWarning(childId: string) {
     const child = childrenById.get(childId)
@@ -46,13 +52,14 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
   }
   const present = rows.filter(row => row.present).length
   const sessionGroup = data.groups.find(group => group.id === session?.group_id)
-  const options = data.children.filter(child => child.status === 'active' && allowsCompetitionEnrollment(child, sessionGroup) && !rows.some(row => row.child_id === child.id))
+  const options = data.children.filter(child => child.status === 'active' && allowsCompetitionEnrollment(child, sessionGroup) && !rows.some(row => memberHistoryIds(data, child).includes(row.child_id)))
   const preview = !session && !canStart ? plannedRoster(data, term, today) : []
-  const missingMemberIds = session && serverInstant !== undefined && serverInstant < term.startsAt &&
+  const changes = session && serverInstant !== undefined && serverInstant < term.startsAt &&
     !session.completed_at && !session.cancelled_at && data.terms.some(schedule => schedule.id === session.term_id)
-    ? groupRoster(data, session.group_id).filter(child => !rows.some(row => row.child_id === child.id)).map(child => child.id).sort().join(',')
-    : ''
-  const rosterRequest = !session ? 'new' : missingMemberIds
+    ? attendanceRosterChanges(data, session, rows) : undefined
+  const changesKey = changes && (changes.additions.length || changes.removals.length)
+    ? changes.additions.sort().join(',') + '/' + changes.removals.sort().join(',') : ''
+  const rosterRequest = session ? changesKey : today && term.date >= today ? 'new' : ''
   const { busy, ensureSession } = club
 
   useEffect(() => {
@@ -159,7 +166,7 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
         </Box>}
         {canStart && !session.cancelled_at && <>
           <Stack direction="row" useFlexGap flexWrap="wrap" gap={1} mt={2}>
-            {!session.completed_at && <Button variant="contained" disabled={busy || checking || !!presenceDraft} onClick={() => void change(() => repository!.completeSession(session.id))}>Završi prozivku</Button>}
+            {!session.completed_at && <Button variant="contained" disabled={busy || checking || !!presenceDraft} onClick={() => setConfirmComplete(true)}>Završi prozivku</Button>}
             {sessionGroup && <Button variant="outlined" color="secondary" disabled={busy || checking || !!presenceDraft} aria-expanded={substituteOpen} onClick={() => setSubstituteOpen(!substituteOpen)}>Dodaj zamenu</Button>}
             {canCancel && <Button color="error" aria-label="Otkaži trening" sx={{ ml: 'auto' }} disabled={busy || checking || !!presenceDraft} onClick={() => setConfirmCancel(true)}>Otkaži</Button>}
           </Stack>
@@ -181,6 +188,21 @@ export function AttendancePage({ term, data, club, opening, serverInstant, today
               <Button variant="contained" type="submit" disabled={busy || checking || !!presenceDraft || !options.some(child => child.id === substitute)}>Dodaj</Button>
             </Stack>
           </Card>}
+          <Dialog open={confirmComplete && !session.completed_at} onClose={() => { if (!checking && !club.saving) setConfirmComplete(false) }}
+            aria-labelledby="complete-training-title" aria-describedby="complete-training-description">
+            <DialogTitle id="complete-training-title">Završi prozivku?</DialogTitle>
+            <DialogContent id="complete-training-description">
+              Prisutnih: {present}. Kao odsutni biće evidentirani: {rows.length - present}.
+              {club.error && <Alert severity="error" sx={{ mt: 1.5 }}>{club.error}</Alert>}
+            </DialogContent>
+            <DialogActions>
+              <Button autoFocus disabled={checking || club.saving} onClick={() => setConfirmComplete(false)}>Nazad</Button>
+              <Button variant="contained" disabled={busy || checking} onClick={async () => {
+                const result = await change(() => repository!.completeSession(session.id))
+                if (result === 'saved' || result === 'refresh-failed') setConfirmComplete(false)
+              }}>Završi prozivku</Button>
+            </DialogActions>
+          </Dialog>
           <Dialog open={confirmCancel} onClose={() => setConfirmCancel(false)} fullWidth maxWidth="xs" aria-labelledby="cancel-training-title">
             <DialogTitle id="cancel-training-title">Otkaži trening?</DialogTitle>
             <DialogContent>Prozivka će ostati zaključana za izmene.</DialogContent>

@@ -39,6 +39,7 @@ export const test = base.extend<{
   calls: Call[]
   initialTime: string
   seedOpenRoster: boolean
+  failRefreshAfterPresence: boolean
   substituteOutsideGroup: boolean
   anaMedicalExamDate: string | null
   boundaryTerm: { time: string; weekday: number } | null
@@ -46,15 +47,17 @@ export const test = base.extend<{
 }>({
   initialTime: [now, { option: true }],
   seedOpenRoster: [false, { option: true }],
+  failRefreshAfterPresence: [false, { option: true }],
   substituteOutsideGroup: [false, { option: true }],
   anaMedicalExamDate: [null, { option: true }],
   boundaryTerm: [null, { option: true }],
   serverClock: async ({ initialTime }, use) => { await use({ instant: initialTime }) },
   serviceWorkers: 'block',
   timezoneId: 'Pacific/Honolulu',
-  calls: async ({ page, context, baseURL, initialTime, anaMedicalExamDate, boundaryTerm, serverClock, seedOpenRoster, substituteOutsideGroup }, use) => {
+  calls: async ({ page, context, baseURL, initialTime, anaMedicalExamDate, boundaryTerm, serverClock, seedOpenRoster, substituteOutsideGroup, failRefreshAfterPresence }, use) => {
     const calls: Call[] = []
     const unexpected: string[] = []
+    let failNextRefresh = false
     const sessions: TrainingSession[] = []
     const attendance: SessionAttendance[] = []
     const terms = [term(fixtureIds.future, '20:00:00'), term(fixtureIds.started, '18:00:00'), term(fixtureIds.early, '17:00:00'), term(fixtureIds.other, '16:00:00', 2)]
@@ -86,6 +89,10 @@ export const test = base.extend<{
           child_last_name: person.last_name, child_registration_number: person.registration_number, present: false, is_substitute: substitute })
       }
     }
+    sessions.push({ ...actor, id: sessionId(fixtureIds.started, prior), term_id: fixtureIds.started,
+      session_date: prior, group_id: fixtureIds.group, group_name: 'Pioniri', starts_at: '18:00:00',
+      ends_at: '21:00:00', starts_at_utc: '2026-06-29T16:00:00Z', completed_at: null, cancelled_at: null })
+    add(sessionId(fixtureIds.started, prior), fixtureIds.ana, false)
     if (seedOpenRoster) {
       const schedule = terms[0]
       const id = sessionId(schedule.id, today)
@@ -93,7 +100,7 @@ export const test = base.extend<{
         group_name: 'Pioniri', starts_at: schedule.starts_at, ends_at: schedule.ends_at,
         starts_at_utc: '2026-07-06T18:00:00Z', completed_at: null, cancelled_at: null })
       add(id, fixtureIds.iva, true)
-      attendance[0].present = true
+      attendance.find(row => row.session_id === id && row.child_id === fixtureIds.iva)!.present = true
     }
     function addGroupMembers(row: TrainingSession) {
       for (const person of children) {
@@ -128,6 +135,10 @@ export const test = base.extend<{
       if (path === '/auth/v1/user' && method === 'GET') return reply(user)
       const table = /^\/rest\/v1\/([^/]+)$/.exec(path)?.[1] as keyof typeof tables | undefined
       if (table && method === 'GET' && Object.prototype.hasOwnProperty.call(tables, table)) {
+        if (table === 'session_attendance' && failNextRefresh) {
+          failNextRefresh = false
+          return reply({ message: 'Synthetic refresh failure' }, 400)
+        }
         const rows = tables[table]
         const filter = url.searchParams.get('session_id')
         return reply(filter && table === 'session_attendance' ? attendance.filter(row => `eq.${row.session_id}` === filter) : rows)
@@ -274,6 +285,7 @@ export const test = base.extend<{
           const entry = attendance.find(value => value.session_id === row.id && value.child_id === args.p_child_id)
           if (!entry || typeof args.p_present !== 'boolean') return reply({ message: 'Neispravno prisustvo.' }, 400)
           entry.present = args.p_present
+          if (failRefreshAfterPresence) failNextRefresh = true
         }
         return reply(null)
       }

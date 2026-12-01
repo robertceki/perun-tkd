@@ -45,6 +45,7 @@ declare
   kid uuid := gen_random_uuid();
   substitute uuid := gen_random_uuid();
   late_member uuid := gen_random_uuid();
+  returned_member uuid := gen_random_uuid();
   parent_id uuid := gen_random_uuid();
   term uuid := gen_random_uuid();
   invalid_term uuid := gen_random_uuid();
@@ -213,6 +214,22 @@ begin
          or not exists(select 1 from public.session_attendance where session_id=direct_session.id
            and child_id=substitute and not present and not is_substitute) then
         raise exception 'Direct insert did not create the expected pre-start snapshot';
+      end if;
+      perform public.remove_group_member(grp,late_member);
+      perform public.ensure_session(wall_start::date,window_term);
+      if exists(select 1 from public.session_attendance where session_id=direct_session.id and child_id=late_member) then
+        raise exception 'Untouched roster row remained after group removal';
+      end if;
+      update public.children set main_group_id=grp where id=late_member;
+      perform public.ensure_session(wall_start::date,window_term);
+      perform public.set_presence(direct_session.id,late_member,true);
+      perform public.delete_member(late_member);
+      perform public.save_child(kid_data || jsonb_build_object('id',returned_member,'first_name','Returned member','registration_number','0009/A'),
+        jsonb_build_array(jsonb_build_object('child_id',returned_member,'contact_id',parent_id,'relationship','parent','is_primary',true)));
+      perform public.ensure_session(wall_start::date,window_term);
+      if (select count(*) from public.session_attendance where session_id=direct_session.id and child_registration_number='0009/A') <> 1
+        or not exists(select 1 from public.session_attendance where session_id=direct_session.id and child_id=late_member and present and not auto_roster) then
+        raise exception 'Rejoining duplicated the roster or changed recorded attendance';
       end if;
     end if;
   end loop;
